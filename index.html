@@ -362,15 +362,56 @@ async function checkLicense(key) {
   return { ok: true, id, key };
 }
 
+
+/* ---- 기기 1대 인증: 키 하나는 "마지막으로 인증한 기기"에서만 사용 ---- */
+const LOCK_API = "https://license-lock.devmake.workers.dev/";
+const LOCK_P = "stock";
+const LS_TOK = LS_LIC + "_device";
+let appStarted = false, lockId = null, lastLockCheck = 0;
+const MOVED_MSG = "다른 기기에서 이 키로 인증해서 여기서는 사용이 멈췄어요. 이 기기에서 계속 쓰려면 [확인]을 누르세요. (입력한 데이터는 그대로 있어요)";
+async function lockCall(path, body) {
+  const r = await fetch(LOCK_API + path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  return await r.json();
+}
+async function lockActivate(key) {
+  try {
+    const j = await lockCall("activate", { p: LOCK_P, key });
+    if (j.ok && j.token) { localStorage.setItem(LS_TOK, j.token); return { ok: true }; }
+    return { ok: false, msg: j.msg || "기기 인증에 실패했어요." };
+  } catch (e) { return { ok: false, msg: "인증 서버에 연결할 수 없어요. 인터넷 연결을 확인하고 다시 시도해 주세요." }; }
+}
+async function lockCheck(id) {
+  const t = localStorage.getItem(LS_TOK);
+  if (!t) return "none";
+  try { const j = await lockCall("check", { p: LOCK_P, id, token: t }); return j.ok ? "ok" : (j.reason || "moved"); }
+  catch (e) { return "ok"; } /* 서버 연결 실패 시에는 잠그지 않음 */
+}
+function lockOut(msg) { $("keyInput").value = localStorage.getItem(LS_LIC) || ""; showGate(msg); }
+function lockWatch(id) {
+  lockId = id;
+  const run = async () => {
+    if (document.hidden || Date.now() - lastLockCheck < 60000) return;
+    lastLockCheck = Date.now();
+    if (await lockCheck(lockId) === "moved") lockOut(MOVED_MSG);
+  };
+  document.addEventListener("visibilitychange", run);
+  window.addEventListener("focus", run);
+  setInterval(run, 5 * 60000);
+}
+
 const $ = id => document.getElementById(id);
 function showGate(msg) { $("app").classList.add("hidden"); $("gate").classList.remove("hidden"); $("gateMsg").textContent = msg || ""; }
 async function submitKey() {
   $("keyBtn").disabled = true; $("gateMsg").style.color = "#777"; $("gateMsg").textContent = "확인 중…";
   const r = await checkLicense($("keyInput").value);
+  if (!r.ok) { $("keyBtn").disabled = false; $("gateMsg").style.color = ""; $("gateMsg").textContent = r.msg; return; }
+  $("gateMsg").textContent = "이 기기를 인증하는 중…";
+  const a = await lockActivate(r.key);
   $("keyBtn").disabled = false; $("gateMsg").style.color = "";
-  if (!r.ok) { $("gateMsg").textContent = r.msg; return; }
+  if (!a.ok) { $("gateMsg").textContent = a.msg; return; }
   localStorage.setItem(LS_LIC, r.key);
-  startApp(r.id);
+  if (appStarted) { location.reload(); return; }
+  appStarted = true; lastLockCheck = Date.now(); lockWatch(r.id); startApp(r.id);
 }
 $("keyBtn").onclick = submitKey;
 $("keyInput").addEventListener("keydown", e => { if (e.key === "Enter") submitKey(); });
@@ -378,7 +419,12 @@ async function boot() {
   const k = localStorage.getItem(LS_LIC);
   if (!k) return showGate("");
   const r = await checkLicense(k);
-  if (r.ok) return startApp(r.id);
+  if (r.ok) {
+    const s = await lockCheck(r.id);
+    if (s === "none") return lockOut("이 기기 인증이 필요해요. [확인]을 눌러 주세요.");
+    if (s === "moved") return lockOut(MOVED_MSG);
+    appStarted = true; lastLockCheck = Date.now(); lockWatch(r.id); return startApp(r.id);
+  }
   localStorage.removeItem(LS_LIC);
   showGate(r.msg);
 }
