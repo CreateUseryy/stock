@@ -465,6 +465,14 @@ function sampleData() {
     });
     if (n === T - 30) mv(n, "adj", items[2], -2, items[2].cost, "", "파손");
   }
+  // 예시 화면용: 카페 대량 주문으로 '부족' 품목 만들기 + 이번 달 입고가 없으면 하나 넣기
+  [6, 4].forEach(k => {
+    const it = items[k], target = Math.max(1, it.safe - 3);
+    if (st[it.id] > target) mv(T - 1, "out", it, st[it.id] - target, Math.round(it.price * 0.7 / 100) * 100, c3, "대량 주문");
+  });
+  const ym = ds(T).slice(0, 7);
+  if (!db.moves.some(m => m.t === "in" && m.d.slice(0, 7) === ym))
+    [0, 2, 5].forEach(k => { const it = items[k]; mv(T, "in", it, Math.round(it.safe * 1.5 / 5) * 5, it.cost, it.sup, ""); });
   return db;
 }
 function loadDB() {
